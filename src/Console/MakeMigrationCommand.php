@@ -45,6 +45,10 @@ final class MakeMigrationCommand extends Command
          * and MariaDB, where a schema change commits the transaction anyway. Data changed here could therefore not be
          * undone on those databases: change data in a migration of its own, `make:migration <name> --data`.
          *
+         * For one database only (a PostgreSQL constraint, say), return at the top of up() and down() on the others:
+         * `if (!$this->platform instanceof PostgreSQLPlatform) { return; }`. It is then recorded as run, everywhere.
+         * Not $this->skipIf(): a skipped migration stays pending, runs again at every migrate, and `check` warns.
+         *
          * Once it has run, never rename this class or change its namespace: it is recorded by that name, and would run
          * again as a new migration.
          */
@@ -100,6 +104,8 @@ final class MakeMigrationCommand extends Command
          *   today's code, not the schema of this migration's time.
          * - Content kept with revisions (audit_revisions) gets its revisions here too, as an editor's change would.
          * - A correction of content a seed writes goes in the seed too, so a new database has it.
+         * - For one database only, return at the top of up() on the others. Not $this->skipIf(): a skipped migration
+         *   stays pending, runs again at every migrate, and `check` warns.
          *
          * Once it has run, never rename this class or change its namespace: it is recorded by that name, and would run
          * again as a new migration.

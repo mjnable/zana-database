@@ -3,6 +3,15 @@
 All Zana packages share one version number and are released together. A release that did
 not change this package is not listed.
 
+## 2.40.0 — unreleased
+
+### Changed
+
+- The migrations `make:migration` writes say how to write one for a single database (FE-86): return at the top of
+  `up()` and `down()` on the others, so it is recorded as run everywhere. A migration that calls `skipIf()` instead is
+  skipped, not recorded, as Doctrine Migrations does it: it stays pending, runs again at every `migrate`, and
+  `check` warns that it has not run. Nothing in the migrator changes.
+
 ## 2.39.0 — 2026-11-28
 
 ### Fixed

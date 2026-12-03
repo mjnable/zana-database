@@ -232,6 +232,44 @@ final class DoctrineMigrationsTest extends TestCase
         }
     }
 
+    /**
+     * FE-86: a migration for PostgreSQL only, written as the generated migrations say, returns early elsewhere. It is
+     * recorded as run on every database, and `check` has nothing to say. Written with skipIf(), it stays pending where
+     * it does not apply, and `check` warns at every run: the reason the guide and the stubs say to return early.
+     */
+    #[DataProvider('drivers')]
+    public function testAMigrationForOneDatabaseIsSettledEverywhereWhenItReturnsEarly(string $driver): void
+    {
+        $db = $this->connect($driver);
+        $dir = $this->directory();
+        $guard = 'if (!$this->platform instanceof \\Doctrine\\DBAL\\Platforms\\PostgreSQLPlatform) {' . "\n    return;\n}\n";
+        $this->doctrineClass($dir, 'Version20260101000000', $guard . "\$this->addSql('CREATE TABLE mig_a (id INT)');", down: $guard . "\$this->addSql('DROP TABLE mig_a');");
+        $migrator = $this->migrator($db, [$dir]);
+        $check = new \Zana\Database\Inspection\MigrationsCheck(static fn (): Migrator => $migrator);
+
+        $this->assertSame(["{$this->namespace}\\Version20260101000000"], $migrator->migrate());
+
+        $this->assertSame([true], array_column($migrator->status(), 'ran'), 'recorded as run');
+        $this->assertSame($driver === 'pgsql', $db->schema()->hasTable('mig_a'), 'it changed only PostgreSQL');
+        $this->assertSame([], $check->findings(Application::configure($dir)->build()), 'no warning');
+        $this->assertSame([], $migrator->migrate(), 'nothing runs again');
+        $this->assertSame(["{$this->namespace}\\Version20260101000000"], $migrator->rollback(), 'it rolls back as it ran');
+
+        // The same written with skipIf(): settled only where it applies.
+        $skips = $this->directory();
+        $this->namespace .= 'Skip';
+        $this->doctrineClass($skips, 'Version20260102000000', "\$this->skipIf(!\$this->platform instanceof \\Doctrine\\DBAL\\Platforms\\PostgreSQLPlatform, 'PostgreSQL only.');\n\$this->addSql('CREATE TABLE mig_b (id INT)');", down: "\$this->addSql('DROP TABLE mig_b');");
+        $skipping = $this->migrator($db, [$skips]);
+        $skipping->migrate();
+        $findings = (new \Zana\Database\Inspection\MigrationsCheck(static fn (): Migrator => $skipping))->findings(Application::configure($skips)->build());
+        if ($driver === 'pgsql') {
+            $this->assertSame([], $findings);
+        } else {
+            $this->assertSame(['database.pending'], array_map(static fn ($f): string => $f->id, $findings));
+            $this->assertSame([false], array_column($skipping->status(), 'ran'));
+        }
+    }
+
     public function testASkippedMigrationStaysPendingAndSaysWhy(): void
     {
         $db = $this->connect('sqlite');
@@ -484,6 +522,7 @@ final class DoctrineMigrationsTest extends TestCase
         $this->assertStringContainsString("return 'fix_notes';", $code);
         $this->assertStringNotContainsString('function down', $code);
         $this->assertStringNotContainsString('function isTransactional', $code, 'transactional on every database');
+        $this->assertStringContainsString('For one database only, return at the top of up() on the others. Not $this->skipIf()', $code, 'FE-86');
         // Filled in, and dated before the schema migration below, which may be made in the same second.
         $class = pathinfo($data, PATHINFO_FILENAME);
         $code = str_replace(['table_name', 'column_name', 'The text before.', 'The text after.', $class], ['mig_notes', 'body', 'old', 'new', 'Version20260102000000'], $code);
@@ -496,6 +535,7 @@ final class DoctrineMigrationsTest extends TestCase
         $code = (string) file_get_contents($created[0]);
         $this->assertStringContainsString("namespace {$this->namespace}\\Migrations;", $code);
         $this->assertStringContainsString("createTable('clinics')", $code);
+        $this->assertStringContainsString('`if (!$this->platform instanceof PostgreSQLPlatform) { return; }`', $code, 'FE-86');
 
         $this->assertStringContainsString('Ran 3 migrations', $this->console($kernel, ['command' => 'migrate']));
         $status = $this->console($kernel, ['command' => 'migrate:status']);

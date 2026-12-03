@@ -154,6 +154,20 @@ in their name. `migrate` shows what migrations say (`write()`, `warnIf()`).
   serialized: the second waits for the first, up to
   `database.migrations.lock_timeout` seconds (60; `0` does not wait), then
   finds what is left to run. Past the limit it stops, with nothing run.
+- **One database only.** A migration that applies to one database returns at
+  the top of `up()` and `down()` on the others, and is recorded as run
+  everywhere. Not `skipIf()`: a skipped migration stays pending, runs again at
+  every `migrate`, and `check` warns.
+
+  ```php
+  public function up(Schema $schema): void
+  {
+      if (!$this->platform instanceof PostgreSQLPlatform) {
+          return;
+      }
+      $this->addSql('ALTER TABLE tickets ADD CONSTRAINT tickets_price_positive CHECK (price > 0)');
+  }
+  ```
 
 ## Unit of work
 
